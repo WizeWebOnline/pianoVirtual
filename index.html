@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Piano MIDI 61 teclas</title>
+<style>
+:root{--bg:#f4f4f6;--text:#222;--muted:#666;--panel:#fff;--border:#c9c9d1;--w:#fff;--b:#1c1c22;--on:#ff9f1c;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15161a;--text:#eee;--muted:#999;--panel:#262830;--border:#3a3d48;--w:#e9e9ee;--b:#0b0b0e}}
+:root[data-theme="dark"]{--bg:#15161a;--text:#eee;--muted:#999;--panel:#262830;--border:#3a3d48;--w:#e9e9ee;--b:#0b0b0e}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+#piano,#piano *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;outline:none}
+#piano ::selection,#piano::selection{background:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:16px}
+#status{font-size:14px;color:var(--muted);text-align:center}
+#status.ok{color:#2e9e5b}
+#big{font-size:clamp(40px,9vw,88px);font-weight:700;min-height:1.2em;line-height:1.1;text-align:center}
+#notes{font-size:18px;color:var(--muted);min-height:1.4em;text-align:center}
+#piano{position:relative;width:100%;max-width:1300px;height:clamp(120px,20vw,260px);display:flex;border:2px solid var(--border);border-radius:8px;overflow:hidden;background:var(--border);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
+.w{flex:1 0 0;background:var(--w);border-right:1px solid var(--border);position:relative;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:clamp(7px,1.1vw,13px);color:#555;transition:background .06s}
+.bk{position:absolute;top:0;height:62%;background:var(--b);border-radius:0 0 4px 4px;z-index:2;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;font-size:clamp(6px,.8vw,10px);color:#bbb;transition:background .06s}
+.w.on{background:color-mix(in srgb,var(--on) var(--p,100%),var(--w));color:#111}
+.bk.on{background:var(--b);color:#fff;transform:translateY(2px);
+box-shadow:0 0 14px 3px color-mix(in srgb,var(--on) var(--p,100%),transparent),inset 0 -10px 0 0 color-mix(in srgb,var(--on) var(--p,100%),var(--b))}
+.bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:14px}
+button,select{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:14px;cursor:pointer}
+input[type=color]{width:44px;height:36px;border:1px solid var(--border);border-radius:8px;background:var(--panel);padding:2px}
+#ped{padding:4px 10px;border-radius:99px;border:1px solid var(--border);color:var(--muted)}
+#ped.on{background:var(--on);color:#111;border-color:var(--on)}
+</style>
+</head>
+<body>
+<div id="status">Conectando ao MIDI…</div>
+<div id="big">–</div>
+<div id="notes">Toque uma tecla</div>
+<div id="piano"></div>
+<div class="bar">
+<span id="ped">Pedal</span>
+<label>Notas <select id="nom"><option value="pt">Dó Ré Mi</option><option value="en">C D E</option></select></label>
+<label>Rótulos <select id="rot"><option value="c">Só Dós</option><option value="t">Todas</option><option value="n">Nenhum</option></select></label>
+<label>Som <select id="som"><option value="tela">Só ao tocar na tela</option><option value="all">Tela + teclado MIDI</option><option value="off">Desligado</option></select></label>
+<label>Cor <input type="color" id="cor" value="#ff9f1c"></label>
+<button id="tema">Claro/Escuro</button>
+<button id="tela">Tela cheia</button>
+<button id="con">Reconectar</button>
+</div>
+<script>
+const FIRST=36,LAST=96; // 61 teclas: C2 a C7 (60 = Dó central, C4)
+const N={pt:["Dó","Dó#","Ré","Ré#","Mi","Fá","Fá#","Sol","Sol#","Lá","Lá#","Si"],en:["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]};
+const BLACK=[1,3,6,8,10];
+const piano=document.getElementById("piano"),big=document.getElementById("big"),notesEl=document.getElementById("notes"),st=document.getElementById("status"),ped=document.getElementById("ped");
+const nom=document.getElementById("nom"),rot=document.getElementById("rot");
+const els={},active=new Set();
+const name=n=>N[nom.value][n%12]+(Math.floor(n/12)-2+1);
+// oitava: C4 = 60 => Math.floor(60/12)-1 = 4
+const nm=n=>N[nom.value][n%12]+(Math.floor(n/12)-1);
+
+const totalW=36,ww=100/totalW,bw=ww*0.62;
+let wi=0;
+for(let n=FIRST;n<=LAST;n++){
+  const d=document.createElement("div");els[n]=d;
+  if(BLACK.includes(n%12)){d.className="bk";d.style.width=bw+"%";d.style.left=(wi*ww-bw/2)+"%"}
+  else{d.className="w";wi++}
+  piano.appendChild(d);
+}
+function labels(){
+  for(const n in els){
+    const isC=n%12==0,m=rot.value;
+    els[n].textContent=(m==="t"||(m==="c"&&isC))?nm(+n):"";
+  }
+}
+function show(){
+  const arr=[...active].sort((a,b)=>a-b);
+  notesEl.textContent=arr.length?arr.map(nm).join("  ·  "):"";
+}
+function on(n,v){
+  active.add(n);
+  const e=els[n];if(e){e.style.setProperty("--p",(45+v/127*55)+"%");e.classList.add("on")}
+  big.textContent=nm(n);show();
+}
+function off(n){
+  active.delete(n);
+  const e=els[n];if(e)e.classList.remove("on");
+  show();
+}
+function msg(ev){
+  const [s,a,b]=ev.data,t=s&0xf0;
+  if(t===0x90&&b>0){on(a,b);if(som.value==="all")snd(a,b)}
+  else if(t===0x80||(t===0x90&&b===0)){off(a);stopSnd(a)}
+  else if(t===0xB0&&a===64)ped.classList.toggle("on",b>=64);
+}
+let access;
+function bind(){
+  const names=[];
+  access.inputs.forEach(i=>{i.onmidimessage=msg;names.push(i.name)});
+  if(names.length){st.textContent="Conectado: "+names.join(", ");st.className="ok"}
+  else{st.textContent="Nenhum teclado MIDI encontrado. Conecte o USB e ligue o teclado.";st.className=""}
+}
+async function conectar(){
+  if(!navigator.requestMIDIAccess){st.textContent="Este navegador não suporta Web MIDI. Use Chrome ou Edge.";return}
+  try{access=await navigator.requestMIDIAccess();bind();access.onstatechange=bind}
+  catch(e){st.textContent="Permissão MIDI negada. Libere o acesso no navegador e clique em Reconectar."}
+}
+nom.onchange=()=>{labels();show()};rot.onchange=labels;
+document.getElementById("cor").oninput=e=>document.documentElement.style.setProperty("--on",e.target.value);
+document.getElementById("tema").onclick=()=>{const r=document.documentElement;const d=getComputedStyle(r).getPropertyValue("--bg").trim()==="#15161a";r.dataset.theme=d?"light":"dark"};
+document.getElementById("tela").onclick=()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}catch(e){}};
+document.getElementById("con").onclick=conectar;
+/* ===== Som (sintetizador simples) ===== */
+const som=document.getElementById("som");
+let ac;const voices={};
+function snd(n,v){
+  if(som.value==="off")return;
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    if(ac.state==="suspended")ac.resume();
+    stopSnd(n);
+    const o=ac.createOscillator(),g=ac.createGain(),f=ac.createBiquadFilter(),t=ac.currentTime,peak=0.08+0.25*(v/127);
+    o.type="triangle";o.frequency.value=440*Math.pow(2,(n-69)/12);
+    f.type="lowpass";f.frequency.value=2500;
+    g.gain.setValueAtTime(0,t);
+    g.gain.linearRampToValueAtTime(peak,t+0.01);
+    g.gain.exponentialRampToValueAtTime(peak*0.4,t+2);
+    o.connect(f);f.connect(g);g.connect(ac.destination);o.start();
+    voices[n]={o,g};
+  }catch(e){}
+}
+function stopSnd(n){
+  const x=voices[n];if(!x)return;delete voices[n];
+  try{const t=ac.currentTime;x.g.gain.cancelScheduledValues(t);x.g.gain.setValueAtTime(x.g.gain.value,t);x.g.gain.linearRampToValueAtTime(0,t+0.15);x.o.stop(t+0.2)}catch(e){}
+}
+
+/* ===== Mouse e toque (multitoque + arrastar entre teclas) ===== */
+for(const n in els)els[n].dataset.n=n;
+const held={};
+function keyAt(e){const el=document.elementFromPoint(e.clientX,e.clientY);return el&&el.dataset&&el.dataset.n?+el.dataset.n:null}
+function vel(e,n){const r=els[n].getBoundingClientRect();return Math.round(45+Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))*82)}
+function press(id,n,e){held[id]=n;const v=vel(e,n);on(n,v);snd(n,v)}
+function rel(id){
+  const n=held[id];if(n==null)return;delete held[id];
+  if(!Object.values(held).includes(n)){off(n);stopSnd(n)}
+}
+piano.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  try{piano.setPointerCapture(e.pointerId)}catch(_){}
+  const n=keyAt(e);if(n!=null)press(e.pointerId,n,e);
+});
+piano.addEventListener("pointermove",e=>{
+  if(!(e.pointerId in held))return;
+  const n=keyAt(e);if(n==null||n===held[e.pointerId])return;
+  rel(e.pointerId);press(e.pointerId,n,e);
+});
+["pointerup","pointercancel","lostpointercapture"].forEach(t=>piano.addEventListener(t,e=>rel(e.pointerId)));
+piano.addEventListener("contextmenu",e=>e.preventDefault());
+
+labels();conectar();
+</script>
+</body>
+</html>
